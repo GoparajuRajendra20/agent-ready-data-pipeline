@@ -23,7 +23,9 @@ if not re.fullmatch(r"[a-f0-9]{20}", batch):
     raise ValueError("BATCH_ID must be a 20-character hexadecimal digest")
 s3 = boto3.client("s3")
 snapshot = f"snapshots/{batch}.csv"
-# Conditional copy fails if the source changed after the triggering event.
+# An S3 key can be overwritten between the event and job start. Process a
+# conditional snapshot so the batch cannot silently refer to different bytes.
+# A failed condition requires investigation/new processing, not an unguarded copy.
 s3.copy_object(Bucket=args["RAW_BUCKET"], Key=snapshot,
                CopySource={"Bucket": args["RAW_BUCKET"], "Key": args["SOURCE_KEY"]},
                CopySourceIfMatch=args["SOURCE_ETAG"])
@@ -45,8 +47,10 @@ dq = EvaluateDataQuality.apply(
     publishing_options={"dataQualityEvaluationContext": "agent-ready-orders",
                         "enableDataQualityCloudWatchMetrics": True,
                         "enableDataQualityResultsPublishing": True})
-# Row policy is explicit: aggregate DQ pass/fail alone does not identify bad rows.
-# Validate original strings before casts to prevent fractional quantity truncation.
+# DQDL publishes dataset-level evidence; row routing needs a separate contract.
+# Validate original strings before casting: Spark could truncate a fractional
+# quantity or round a price, making corrupt input appear valid after conversion.
+# Preserve those records for correction instead of inventing acceptable values.
 valid = (F.col("price").rlike(r"^\d+(\.\d{1,2})?$") &
          F.col("quantity").rlike(r"^\d+$") &
          (F.col("price").cast("decimal(18,2)") > 0) &

@@ -10,6 +10,9 @@ import tempfile
 import time
 import venv
 
+# Profile the curated table rather than the raw vendor export: agents need to
+# reason about the same qualified records that analytics consumers will query.
+# Aggregates keep the response small; they are not a substitute for row validation.
 PROFILE_QUERY = """SELECT COUNT(*) AS total_records,
 COUNT(DISTINCT customer_id) AS unique_customers,
 ROUND(MIN(total_amount),2) AS min_order, ROUND(MAX(total_amount),2) AS max_order,
@@ -45,7 +48,9 @@ def convert_profiler(output, curated_bucket, converter_python=None):
     """Return a YAML definition, isolating converter dependencies from the host."""
     output = Path(output).resolve()
     source = write_profiler_dag(output, curated_bucket)
-    # Notebook kernels may set PYTHONPATH/PYTHONHOME to incompatible packages.
+    # Converter/Airflow dependencies can conflict with the managed notebook kernel.
+    # Spend extra setup time on an isolated interpreter rather than upgrading the
+    # running kernel; strip inherited Python paths so isolation is not bypassed.
     env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
     if converter_python is None:
         with tempfile.TemporaryDirectory(prefix="dagconv-") as directory:
@@ -85,6 +90,9 @@ def deploy_profiler(session, definition, account, name, *, update_existing=False
     """Upload YAML and create a workflow; updating existing work requires opt-in."""
     client = session.client("mwaa-serverless")
     existing = find_workflow(client, name)
+    # A familiar workflow name may belong to an earlier deployment. Refuse updates
+    # by default so an ordinary rerun cannot replace work that was not reviewed.
+    # The notebook opts in explicitly when refreshing its own workshop definition.
     if existing and not update_existing:
         raise RuntimeError(f"Workflow {name} already exists; inspect it or choose another --name")
     bucket, key = f"workshop-raw-data-{account}", "workflows/ai_data_profiler.yaml"
@@ -99,6 +107,9 @@ def deploy_profiler(session, definition, account, name, *, update_existing=False
 
 def wait_for_run(client, arn, run_id, *, timeout=900, interval=10, on_result=None):
     """Monitor an existing run; never submit another run when monitoring times out."""
+    # A local timeout says monitoring stopped, not that AWS stopped executing.
+    # Keep watching the same run ID and never resubmit automatically: doing so
+    # could duplicate queries and cost while the original run is still queued.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = client.get_workflow_run(WorkflowArn=arn, RunId=run_id)

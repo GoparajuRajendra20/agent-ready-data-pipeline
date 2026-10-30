@@ -12,12 +12,15 @@ from .policy import FIELDS, POLICY_VERSION, RULES, money
 def evaluate(content: bytes):
     """Return curated, quarantined, excluded rows and their reconciled report."""
     reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
-    # Fail closed on schema drift; never silently drop extra cells or columns.
+    # Reject a malformed file as a whole: once columns cannot be assigned reliably,
+    # row-level quarantine would attach error reasons to potentially wrong fields.
     if tuple(reader.fieldnames or ()) != FIELDS:
         raise ValueError(f"Schema mismatch: expected {FIELDS}, got {reader.fieldnames}")
     rows = list(reader)
     if any(None in row or any(v is None for v in row.values()) for row in rows):
         raise ValueError("Malformed CSV row: field count does not match header")
+    # Reject every copy of a duplicate ID. Choosing the first or last record would
+    # silently decide which vendor value is authoritative without a business rule.
     ids = Counter(r["order_id"].strip() for r in rows)
     clean, quarantine, excluded = [], [], []
     numeric = []
@@ -33,6 +36,8 @@ def evaluate(content: bytes):
             price = Decimal(row["price"])
             if not price.is_finite() or price <= 0:
                 raise ValueError
+            # Do not silently round an upstream price into compliance. A value with
+            # more than cent precision needs source correction or a policy change.
             if price != money(price):
                 reasons.append("price_precision_exceeds_cents")
         except (InvalidOperation, ValueError):
@@ -40,6 +45,8 @@ def evaluate(content: bytes):
             reasons.append("price_must_be_positive_finite_number")
         try:
             quantity = int(row["quantity"])
+            # Match the int32 Parquet/Glue contract so a value cannot pass local
+            # validation and fail later when the curated file is serialized.
             if quantity <= 0 or quantity > 2147483647:
                 raise ValueError
         except ValueError:
@@ -52,7 +59,9 @@ def evaluate(content: bytes):
         if row["status"] not in {"completed", "pending", "cancelled"}:
             reasons.append("unknown_status")
         numeric.append((price, quantity))
-        # Invalid records take precedence over status exclusions: never lose bad rows.
+        # Quarantine before status filtering: a cancelled order with a corrupt price
+        # is still a vendor quality defect. Counting it only as an exclusion would
+        # hide the defect and understate the upstream error rate.
         if reasons:
             quarantine.append({**row, "quality_errors": reasons})
         elif row["status"] != "completed":
@@ -61,6 +70,9 @@ def evaluate(content: bytes):
             clean.append({**row, "price": money(price), "quantity": quantity,
                           "total_amount": money(price * quantity)})
     n = len(rows)
+    # Keep the six workshop metrics separate from the stricter row contract. They
+    # explain the sample DQ outcomes, but a passed aggregate metric must not waive
+    # duplicate-ID, date, precision, or required-field checks on individual rows.
     outcomes = [n > 0,
                 bool(n) and all(r["order_id"].strip() for r in rows),
                 bool(n) and sum(bool(r["customer_id"].strip()) for r in rows) / n > .95,
@@ -76,6 +88,8 @@ def evaluate(content: bytes):
                   for rule, ok in zip(RULES, outcomes)],
         "quarantine_reasons": dict(Counter(reason for row in quarantine for reason in row["quality_errors"])),
     }
+    # Every input must have exactly one destination; otherwise a successful run
+    # could conceal dropped records or count the same order in multiple outputs.
     assert n == len(clean) + len(quarantine) + len(excluded)
     return clean, quarantine, excluded, report
 

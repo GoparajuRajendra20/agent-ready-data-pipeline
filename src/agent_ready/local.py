@@ -36,6 +36,9 @@ def validate_batch(batch):
 def run(source, root, bedrock=None, model_id=None):
     """Stage one deterministic batch; do not publish it to consumers."""
     content = Path(source).read_bytes()
+    # Content plus policy identifies the reviewable batch, so replayed input does
+    # not create duplicate releases. This is file-level replay protection, not
+    # business-key deduplication across different exports.
     batch_id = hashlib.sha256(content + POLICY_VERSION.encode()).hexdigest()[:20]
     batch = Path(root) / "batches" / batch_id
     if batch.exists():
@@ -45,7 +48,9 @@ def run(source, root, bedrock=None, model_id=None):
     if not clean:
         raise ValueError("No eligible records: release cannot proceed")
     batch.parent.mkdir(parents=True, exist_ok=True)
-    # A temporary sibling prevents failed writes becoming a completed batch.
+    # Publish the staging directory only after all artifacts are ready. Keeping
+    # the temporary directory on the same filesystem permits an atomic rename;
+    # a crash before that point must not leave a batch that appears reviewable.
     import tempfile
     temp = Path(tempfile.mkdtemp(prefix=".staging-", dir=batch.parent))
     try:
@@ -58,6 +63,9 @@ def run(source, root, bedrock=None, model_id=None):
         dump(temp / "report.json", report)
         dump(temp / "profile.json", profile(clean))
         (temp / "review.txt").write_text(explain(report, bedrock, model_id) + "\n")
+        # Bind the review to data, quality results, and explanation together. A
+        # filename alone is insufficient because its bytes could change later.
+        # Checksums detect changes; they do not authenticate a malicious writer.
         dump(temp / "manifest.json", {"batch_id": batch_id, "policy_version": POLICY_VERSION,
                                     "sha256": {p.name: digest(p) for p in sorted(temp.iterdir())}})
         temp.rename(batch)
@@ -78,6 +86,8 @@ def decide(batch, decision, reviewer):
     record = {"decision": decision, "reviewer": reviewer.strip(),
               "at": datetime.now(timezone.utc).isoformat(),
               "manifest_sha256": digest(batch / "manifest.json")}
+    # Exclusive creation makes a decision final: a later CLI call cannot silently
+    # replace rejection with approval. A revised batch needs its own review.
     with (batch / "decision.json").open("x") as f:
         json.dump(record, f, indent=2)
     return record
@@ -88,10 +98,14 @@ def release(batch, root):
     batch = Path(batch)
     validate_batch(batch)
     decision = json.loads((batch / "decision.json").read_text())
+    # Approval covers a manifest, not just a batch name. Reject a changed manifest
+    # even if its current files are internally consistent with new checksums.
     if decision["decision"] != "approve" or decision["manifest_sha256"] != digest(batch / "manifest.json"):
         raise ValueError("Release requires approval for the exact batch manifest")
     target = Path(root) / "released" / batch.name
     target.parent.mkdir(parents=True, exist_ok=True)
+    # A retry after publication should be harmless, but it must not accept a
+    # pre-existing destination containing different orders as a successful release.
     if target.exists():
         if digest(target / "orders.parquet") != digest(batch / "curated.parquet"):
             raise ValueError("Released content differs from approved content")

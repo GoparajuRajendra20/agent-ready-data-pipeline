@@ -62,7 +62,9 @@ with DAG(
         python_callable=bedrock_summarize_dq,
     )
 
-    # Approval pauses orchestration. Curated data was already written by Glue.
+    # The workshop puts review after explanation to demonstrate a human decision.
+    # It does not prevent consumers reading already-written curated data; the
+    # separate extension delays publication when approval must govern data access.
     t_approval = ApprovalOperator(
         task_id="human_approval",
         subject="Pipeline validated - AI summary generated. Review and approve to finalize.",

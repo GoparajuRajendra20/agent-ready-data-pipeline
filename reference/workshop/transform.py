@@ -64,7 +64,9 @@ valid_df = raw_df.filter((raw_df.status == "completed") & (raw_df.price > 0) & (
 invalid_df = raw_df.filter((raw_df.price <= 0) | (raw_df.quantity <= 0))
 # Transform valid data
 transformed_df = valid_df.withColumn("total_amount", valid_df.quantity * valid_df.price)
-# Write good data to curated bucket (Parquet - open format)
+# Parquet lets Athena and other engines read the same curated output without
+# maintaining engine-specific copies. Overwrite keeps this small workshop rerunnable;
+# it does not preserve batch history and is not a production retention strategy.
 transformed_df.write.mode("overwrite").parquet(f"s3://{curated_bucket}/orders/")
 # Write bad data to quarantine bucket
 if invalid_df.count() > 0:

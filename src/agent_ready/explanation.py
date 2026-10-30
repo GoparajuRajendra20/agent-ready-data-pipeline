@@ -9,6 +9,9 @@ def explain(report, bedrock=None, model_id=None):
                 f"qualified, {report['quarantined_records']} were quarantined and "
                 f"{report['excluded_records']} were excluded by status. Qualified revenue is "
                 f"{report['revenue']}; human approval is required before release.")
+    # Send measured aggregates only: raw customer records are unnecessary for this
+    # explanation. Keep the AI output outside the approval and mutation path; the
+    # workshop repair demo showed why plausible generated fixes cannot set prices.
     response = bedrock.converse(
         modelId=model_id,
         system=[{"text": "Explain data quality facts for a human reviewer in two sentences. "
