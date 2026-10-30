@@ -1,174 +1,223 @@
 # Agent-Ready Data Pipeline
 
-**Validate data before an AI agent can act on it.**
+A data quality and orchestration project from the AWS Boston **AI Across the Stack** workshop, built with SageMaker Unified Studio, Glue, Athena, Bedrock, and MWAA.
 
-An AWS Boston workshop project using Glue Data Quality, Athena, Amazon Bedrock,
-Amazon MWAA and SageMaker Unified Studio. Includes the recovered workshop source,
-a completed MWAA Serverless data profiler, and a locally runnable extension with
-explicit quarantine and approval controls.
+- **Problem:** bad vendor data can become bad decisions when AI agents consume it without validation.
+- **Goal:** separate invalid records, publish clean orders as Parquet, explain quality issues, and require a human decision in the orchestration workflow.
+- **Result:** 12 input records → **7 clean orders**, **2 quarantined records**, and **3 excluded orders**. Athena confirmed **$799.74 revenue** and **zero quality issues** in the curated table.
+- **Execution date:** October 30, 2026, in the workshop's existing AWS environment.
+
+## Workflow
 
 ```mermaid
-flowchart LR
-    S3[CSV arrives in S3] --> E[EventBridge + Lambda]
-    E --> M[MWAA DAG]
-    M --> G[Glue ETL + DQDL]
-    G --> Q[Quarantine + excluded rows]
-    G --> C[Candidate Parquet]
-    C --> A[Athena validation]
-    A --> B[Bedrock explanation]
-    B --> H{Human approval}
-    H -->|Approve| R[Released catalog + Parquet]
-    H -->|Reject| X[No release]
-    R --> P[Agent / analytics consumer]
+flowchart TD
+    A[12 vendor orders in S3] --> B[Glue ETL + six DQDL rules]
+    B --> C[7 valid completed orders: curated Parquet]
+    B --> D[2 invalid records: quarantine]
+    B --> E[3 pending or cancelled orders: excluded]
+    C --> F[Glue crawler: workshop_db.orders]
+    F --> G[MWAA: verify files and query Athena]
+    G --> H[Bedrock: explain the results]
+    H --> I[Human approval: pause, review, approve]
+    F --> J[MWAA Serverless: on-demand data profile]
 ```
 
-The diagram describes the **portfolio extension**. The original workshop runs Glue
-separately, publishes curated data before approval, and triggers its DAG manually.
-The local extension enforces the release gate; its corresponding AWS deployment
-code is included and has not been run end to end in AWS. See [verification](docs/verification.md).
+- **Glue** validates the input and separates the outputs.
+- **The crawler and catalog** give Athena and downstream consumers a shared table.
+- **MWAA** coordinates verification, the AI summary, and the approval task.
+- **MWAA Serverless** runs a separate profiling workflow that can be triggered through an API.
+- The workshop uses manual triggers and writes curated data before the Airflow approval. A separate release-gated extension is included below.
 
-## Verified sample results
+## 1. Studio workspace and AWS resources
 
-| Input | Qualified completed orders | Quarantined | Excluded by status | Revenue |
-|---:|---:|---:|---:|---:|
-| 12 | 7 | 2 | 3 | $799.74 |
+- **Workspace:** SageMaker Unified Studio brings the data explorer, Glue jobs, notebooks, SQL editor, and workflows into one project.
+- **Configuration:** `AmazonSageMakerAdminIAMExecutionRole` is the domain administration role; `workshop-airflow-env` is the connected provisioned MWAA environment.
+- **Input:** `incoming/sample_orders.csv` contains 12 synthetic orders, including a negative quantity and a negative price.
+- **Output:** a working Studio project with access to the source data, `workshop-etl-transform`, and the connected Airflow DAG.
+- The domain, roles, Glue job, crawler, and provisioned MWAA environment were already present in the workshop account and reused.
 
-Six DQDL rules identify four passes and two failures: nonpositive prices and
-quantities. The rejected records are orders `1011` and `1012`. Pending/cancelled
-orders are accounted for separately. The local implementation also handles nulls,
-malformed numbers, duplicate IDs, schema drift and invalid dates.
+<details>
+<summary>Workspace configuration and input evidence</summary>
 
-## Live AWS walkthrough — stages 1–5
+- [Domain administration role](docs/screenshots/00-domain-existing-admin-role.png)
+- [Studio project](docs/screenshots/00-studio-project-ready.png)
+- [Glue job available in Studio](docs/screenshots/01-studio-glue-job-discovered.png)
+- [MWAA environment connection](docs/screenshots/01-mwaa-connected-running.png)
+- [Original CSV preview](docs/screenshots/01-raw-sample-orders-csv.png)
 
-Executed in the workshop account on **October 30, 2026 (America/New_York)**. These are actual UI screenshots and execution results. The domain, IAM role, Glue job, crawler, and provisioned MWAA environment already existed; they were inspected and reused. The setup wizard was not replayed to create a duplicate domain.
+</details>
 
-### 1. SageMaker Unified Studio and resource discovery
+## 2. Glue ETL, quality checks, and quarantine
 
-Opened the existing Studio domain and confirmed its administration role is `AmazonSageMakerAdminIAMExecutionRole`. The project provides the Data explorer, data processing jobs, notebooks, Query Editor, and Workflows used throughout this walkthrough.
+- **Input:** the 12-row CSV from the raw S3 bucket.
+- **Processing:** `workshop-etl-transform` evaluates six DQDL rules, separates invalid records, filters for completed orders, and calculates `total_amount`.
+- **Job result:** **Succeeded**, with a reported duration of **1 minute 34 seconds**.
+- **Quality result:** **4 rules passed; 2 failed**. The failures identify the deliberately invalid price and quantity.
 
-![Existing Studio domain and administration role](docs/screenshots/00-domain-existing-admin-role.png)
-![Studio project ready](docs/screenshots/00-studio-project-ready.png)
+| Rule | Result | Meaning |
+|---|---|---|
+| Row count > 0 | Pass | Input contains 12 records |
+| Order ID completeness = 1 | Pass | Every record has an order ID |
+| Customer ID completeness > 0.95 | Pass | Customer IDs are complete |
+| Price > 0 | Fail | Order `1012` has price `-10.00` |
+| Quantity > 0 | Fail | Order `1011` has quantity `-2` |
+| Column count = 7 | Pass | Input has the expected seven columns |
 
-Located `workshop-etl-transform` under Data processing jobs, inspected its script, and selected the connected provisioned MWAA environment. Studio reported the environment running and exposed its DAG. The existing connection was retained.
+**Glue Data Quality results — the two failures are expected detections in the source data.**
 
-![Glue job discovered in Studio](docs/screenshots/01-studio-glue-job-discovered.png)
-![Inspecting the Glue transformation script](docs/screenshots/02-glue-script-and-dqdl.png)
-![Selecting the connected MWAA environment](docs/screenshots/01-mwaa-environment-selector.png)
-![Connected MWAA environment running](docs/screenshots/01-mwaa-connected-running.png)
+![Six Glue DQDL outcomes: four passed and two failed](docs/screenshots/05-glue-data-quality-rule-details.png)
 
-Browsed the raw S3 object and previewed the original 12-record CSV, including the negative quantity and price in orders 1011 and 1012.
+- **Curated output:** 7 valid completed orders in `orders/`, stored as Parquet.
+- **Quarantine output:** 2 invalid records in `bad-records/`; these do not enter the curated orders table.
+- **Status exclusions:** 3 pending/cancelled records are excluded separately from the invalid records.
+- **Catalog output:** `workshop-curated-crawler` completed and returned to `READY`; `workshop_db.orders` became available for SQL queries.
+- **Why it matters:** a successful ETL run can still detect bad input. The useful result is the clean/quarantine split, rather than every source rule passing.
 
-![Raw vendor CSV preview](docs/screenshots/01-raw-sample-orders-csv.png)
+<details>
+<summary>Job execution, S3 outputs, and crawler evidence</summary>
 
-### 2. Run Glue, inspect data quality, quarantine, and catalog
+- [Glue run started](docs/screenshots/03-glue-run-started.png)
+- [Glue run succeeded](docs/screenshots/04-glue-run-succeeded.png)
+- [Curated Parquet object](docs/screenshots/06-curated-parquet-output.png)
+- [Quarantine Parquet object](docs/screenshots/07-quarantined-parquet-output.png)
+- [Crawler started in the notebook](docs/screenshots/08-crawler-started-notebook.png)
+- [Crawler READY and orders table registered](docs/screenshots/09-crawler-ready-orders-catalog.png)
 
-Clicked **Run** on `workshop-etl-transform`. The new run started at approximately 04:31 and finished successfully at 04:33, with a reported duration of **1 minute 34 seconds**. Run ID: `jr_0d9882a6faa124e86a25a72211282e8527107cbb5c9a5fde0d8d7ad3a3ff4a2b`.
+</details>
 
-![Glue run submitted](docs/screenshots/03-glue-run-started.png)
-![Glue run succeeded](docs/screenshots/04-glue-run-succeeded.png)
+## 3. MWAA orchestration, Bedrock summary, and approval
 
-Opened the **Data quality** tab and inspected the actual DQDL evaluation. Four rules passed; price and quantity checks failed as intended. A failed quality evaluation here identifies bad input while the ETL job itself succeeds and quarantines it.
+- **Deployment:** the Studio notebook uploads `agentic_data_pipeline.py` to the existing MWAA DAG bucket.
+- **Trigger:** a manual Airflow run starts the four-task workflow.
 
-| DQDL rule | Observed result |
+| Task | Responsibility | Execution result |
+|---|---|---|
+| `verify_data_exists` | Check for files under curated `orders/` | Success |
+| `athena_quality_check` | Query the curated record count and nonpositive amounts | Success |
+| `bedrock_summarize_dq` | Generate a plain-English review summary with Nova Lite | Success |
+| `human_approval` | Wait for an explicit approval decision | Deferred → approved → success |
+
+**Approval gate — three tasks completed while the final task waited for a decision.**
+
+![Airflow graph showing three successful tasks and deferred human approval](docs/screenshots/13-airflow-three-success-one-deferred.png)
+
+- **AI output:** a summary covering the 12 source records, 7 curated orders, and 2 quarantined records.
+- **Approval output:** the Required Actions decision resumed the task; the log recorded `Approved. Proceeding with downstream tasks...`.
+- **Final result:** all four tasks succeeded.
+- **Baseline limitation:** the workshop Bedrock prompt contains fixed sample counts. The summary is explanatory text; the Airflow approval response is the actual decision.
+
+### Repair proposal demo
+
+- **Input:** the two quarantined records and their failed quantity/price checks.
+- **Bedrock output:** a root-cause hypothesis, proposed PySpark repair code, vendor email draft, and recommended next action.
+- **Review finding:** the generated proposal replaced a negative quantity with `0` and a negative price with `0.01`. Zero still fails the quantity rule, and the replacement price has no source justification.
+- **Outcome:** the proposal remained advisory, the generated code was not applied, the email was not sent, and the records remained quarantined.
+- **Lesson:** generated repair code needs business validation before it can change financial data.
+
+<details>
+<summary>DAG deployment, approval, and Bedrock evidence</summary>
+
+- [Notebook DAG-upload confirmation](docs/screenshots/11-notebook-dag-upload-confirmation.png)
+- [Manual Airflow trigger](docs/screenshots/12-airflow-trigger-dialog.png)
+- [Approval submitted](docs/screenshots/14-airflow-approval-submitted.png)
+- [DAG completed successfully](docs/screenshots/15-airflow-approved-success.png)
+- [Generated repair code and notification draft](docs/screenshots/16-bedrock-self-healing-analysis.png)
+- [Executed notebook with code and outputs](notebooks/workshop-executed.ipynb)
+
+</details>
+
+## 4. On-demand profiling with MWAA Serverless
+
+- **Purpose:** give an agent a compact data profile before it decides how to use a dataset.
+- **Query output:** record count, distinct customers, minimum/maximum/average order value, and date range.
+- **Deployments:** the same profiling use case was implemented through both the visual editor and notebook/API approach.
+
+| | Studio visual editor | Notebook and API |
+|---|---|---|
+| Workflow | `ai-data-profiler` | `ai-data-profiler-notebook` |
+| Definition | AthenaOperator configured in the editor | Python DAG converted to Serverless YAML |
+| Database | `workshop_db` | `workshop_db` |
+| Trigger | Manual only | `start_workflow_run` API |
+| Execution role | `workshop-mwaa-execution-role` | `workshop-mwaa-execution-role` |
+| Result | Success; first run reported 1m 9s | Success; reported 49s |
+
+### Visual editor
+
+- **Configuration:** AthenaOperator task `profile-orders-data`, profiling SQL, `workshop_db`, manual trigger, and the workshop execution role.
+- **Output:** a saved Serverless workflow with successful executions.
+- Three manual test runs completed successfully; durations were 1m 9s, 51s, and 46s.
+
+**Visual deployment result — the run history confirms successful workflow executions.**
+
+![Successful Serverless visual profiler runs](docs/screenshots/23-visual-profiler-success.png)
+
+### Notebook conversion and API deployment
+
+- **Conversion:** an isolated virtual environment runs the Python-to-YAML DAG converter without changing the notebook kernel's dependencies.
+- **Deployment:** generated YAML is uploaded to S3 and used to update the existing `ai-data-profiler-notebook` definition.
+- **Execution:** the API starts a run and polls its state through to **SUCCESS**.
+- **Output:** run `rYdQ4V7LJTRWY9k` completed with a reported duration of **49 seconds**.
+- **Code:** [conversion cell](scripts/notebook_profiler_convert.py), [deployment cell](scripts/notebook_profiler_deploy.py), and [generated definitions](serverless/).
+
+**Notebook deployment result — YAML upload, workflow update, run ID, and final SUCCESS state.**
+
+![Notebook profiler deployment and successful execution](docs/screenshots/22-notebook-deployed-run-success.png)
+
+<details>
+<summary>Serverless configuration and conversion evidence</summary>
+
+- [Athena query configuration](docs/screenshots/18-visual-athena-query-configuration.png)
+- [Workflow name, trigger, and role](docs/screenshots/19-visual-workflow-name-role-manual-trigger.png)
+- [Saved workflow canvas](docs/screenshots/20-visual-profiler-saved-canvas.png)
+- [Python-to-YAML conversion output](docs/screenshots/21-notebook-converted-to-yaml.png)
+
+</details>
+
+## 5. End-to-end SQL verification
+
+- **Source:** `workshop_db.orders`, queried from the Studio Query Editor.
+- **Checks:** reconcile the curated count and revenue, check for invalid amounts/missing customer IDs, and generate the data profile.
+- **Result:** all three queries returned the expected values.
+
+| Check | Actual output |
 |---|---|
-| `RowCount > 0` | Passed; 12 rows |
-| `Completeness "order_id" = 1.0` | Passed |
-| `Completeness "customer_id" > 0.95` | Passed; 1.0 |
-| `ColumnValues "price" > 0` | Failed; negative price −10 |
-| `ColumnValues "quantity" > 0` | Failed; negative quantity −2 |
-| `ColumnCount = 7` | Passed; 7 columns |
+| Curated records | **7** |
+| Revenue | **$799.74** |
+| Nonpositive order amounts | **0** |
+| Null customer IDs | **0** |
+| Unique customers | **4** |
+| Minimum / maximum order value | **49.99 / 199.98** |
+| Average order value | **114.25** |
+| Order date range | **2024-01-15 → 2024-01-19** |
 
-![All six AWS Glue quality rule outcomes](docs/screenshots/05-glue-data-quality-rule-details.png)
+**Count and revenue — only seven qualified orders contribute to the $799.74 total.**
 
-Used Studio **Data** to inspect both output prefixes. The fresh curated `orders/` Parquet object and quarantine `bad-records/` Parquet object were both timestamped around 04:33. Seven completed valid orders are curated; two invalid orders are quarantined; three pending/cancelled orders are excluded by status.
+![Athena result: seven orders and 799.74 revenue](docs/screenshots/25-query-record-count-and-revenue.png)
 
-![Curated orders Parquet in the Data explorer](docs/screenshots/06-curated-parquet-output.png)
-![Quarantined Parquet in the Data explorer](docs/screenshots/07-quarantined-parquet-output.png)
+**Quality check — all seven curated records have positive amounts and customer IDs.**
 
-Started `workshop-curated-crawler` from the Studio notebook, then polled until it returned **READY**. Listing `workshop_db` tables returned **orders**. This registers the curated Parquet for SQL consumers.
+![Athena result: seven records, zero invalid amounts, zero null customers](docs/screenshots/26-query-zero-quality-issues.png)
 
-![Crawler started from the notebook](docs/screenshots/08-crawler-started-notebook.png)
-![Crawler READY and orders registered](docs/screenshots/09-crawler-ready-orders-catalog.png)
+**Data profile — the structured metadata produced by the profiling query.**
 
-### 3. Bedrock explanation and human approval in MWAA
+![Profile with count, customers, value ranges, average, and dates](docs/screenshots/27-query-complete-data-profile.png)
 
-Ran the workshop DAG-upload Python cell **inside the Studio notebook**, writing `dags/agentic_data_pipeline.py` to the existing MWAA DAG bucket. Opened Airflow and triggered a fresh manual run, `manual__2026-10-30T08:36:00.266283+00:00`.
+- [SQL queries](sql/)
+- [Executed notebook](notebooks/workshop-executed.ipynb)
+- [Verification record and run details](docs/verification.md)
+- Screenshots show synthetic workshop data and retain AWS account identifiers; exported source and notebook identifiers are redacted.
 
-![Notebook confirms DAG upload](docs/screenshots/11-notebook-dag-upload-confirmation.png)
-![Airflow manual trigger](docs/screenshots/12-airflow-trigger-dialog.png)
+## Local extension
 
-Observed `verify_data_exists`, `athena_quality_check`, and `bedrock_summarize_dq` succeed. The fourth task, `human_approval`, paused in **DEFERRED** state. This demonstrates that the approval gate actually waited for a decision.
+- Adds explicit review and release controls around the same sample dataset.
+- Produces Parquet, quarantine reasons, excluded rows, six quality results, a profile, an explanation, and artifact checksums.
+- Reuses a batch for identical input and policy; changed artifacts fail verification before release.
+- Covers malformed numbers, missing fields, duplicate IDs, invalid dates/statuses, and schema drift.
+- Includes EventBridge/Lambda, Glue, MWAA, and infrastructure code for a separate AWS deployment. **That extension has not been run end to end in AWS.**
 
-![Three successful tasks and deferred human approval](docs/screenshots/13-airflow-three-success-one-deferred.png)
+### Run locally
 
-Inspected the Bedrock task log, which summarizes the 12 input records, seven curated orders, and two quarantined records. The workshop prompt embeds these sample counts; this baseline is not a dynamic root-cause verification system. AI text saying a run is approved does not grant approval—the Airflow decision controls task completion.
-
-![Actual Bedrock summary in task logs](docs/screenshots/14-bedrock-summary-task-log.png)
-
-Opened Required Actions, submitted **Approve**, and confirmed the DAG finished successfully. The approval task log records **“Approved. Proceeding with downstream tasks…”** at approximately 04:39:37.
-
-![Approval submitted through Airflow](docs/screenshots/14-airflow-approval-submitted.png)
-![All four tasks completed](docs/screenshots/15-airflow-approved-success.png)
-![Human approval resumed the task](docs/screenshots/15-human-approval-resumed-log.png)
-
-Ran the separate Bedrock self-healing analysis cell. It produced a root-cause hypothesis, PySpark repair proposal, vendor email draft, and recommendation. **The generated code was not executed and the email was not sent.** Its proposal set a negative quantity to zero and invented a price of 0.01; zero still violates `quantity > 0`, and fabricated prices lack business justification. The original bad records remain quarantined. This is concrete evidence for retaining human review.
-
-![Bedrock repair code and vendor notification draft](docs/screenshots/16-bedrock-self-healing-analysis.png)
-
-### 4. MWAA Serverless — both deployment approaches
-
-**Approach A: Studio visual editor.** Selected MWAA Serverless, created `ai-data-profiler`, added an AthenaOperator task named `profile-orders-data`, entered the profiling SQL for `workshop_db.orders`, and configured **Manual only** with the existing `workshop-mwaa-execution-role`.
-
-![Selecting AthenaOperator](docs/screenshots/17-visual-profiler-select-athena.png)
-![Athena profiling query and database](docs/screenshots/18-visual-athena-query-configuration.png)
-![Workflow name, manual trigger, and execution role](docs/screenshots/19-visual-workflow-name-role-manual-trigger.png)
-![Saved visual profiler canvas](docs/screenshots/20-visual-profiler-saved-canvas.png)
-
-Saved and ran the visual workflow. The run drawer confirms success. Three manual test runs were submitted while the UI initially retained a queued view; all three completed successfully. The first run, `TmMOusQ1Obgf2CN`, reported **1 minute 9 seconds**; the subsequent runs reported 51 and 46 seconds.
-
-![Visual workflow run submission](docs/screenshots/20-visual-profiler-run-submitted.png)
-![Visual Serverless profiler successful runs](docs/screenshots/23-visual-profiler-success.png)
-
-**Approach B: notebook conversion and API deployment.** Built a separate virtual environment in the Studio notebook, installed the converter, and converted the Python Athena DAG into Serverless YAML. Uploaded the generated YAML to S3 and updated the already-created `ai-data-profiler-notebook` workflow, then started a fresh run. Updating reused the earlier workflow rather than creating a conflicting duplicate name.
-
-The executable notebook cells are preserved in [conversion script](scripts/notebook_profiler_convert.py) and [deployment script](scripts/notebook_profiler_deploy.py). The deployment cell polls the actual run state instead of treating STARTING as success.
-
-![Notebook Python-to-YAML conversion succeeded](docs/screenshots/21-notebook-converted-to-yaml.png)
-![Notebook upload, deployment, and successful run](docs/screenshots/22-notebook-deployed-run-success.png)
-
-Run `rYdQ4V7LJTRWY9k` reached **SUCCESS**, with a reported duration of **49 seconds**, starting at 08:43:09 UTC and completing at 08:43:59 UTC. This validates the API-triggered profiling approach as well as the visual approach.
-
-### 5. End-to-end verification in Studio Query Editor
-
-Created the querybook **Workshop end-to-end verification** and executed all three SQL checks against `workshop_db.orders`.
-
-**Record count and revenue:** `COUNT(*) = 7`, `ROUND(SUM(total_amount), 2) = 799.74`.
-
-![Athena count and revenue result](docs/screenshots/25-query-record-count-and-revenue.png)
-
-**Quality of curated data:** seven total rows, **zero nonpositive amounts**, and **zero null customer IDs**.
-
-![Athena zero-issue quality result](docs/screenshots/26-query-zero-quality-issues.png)
-
-**Agent-facing profile:** seven orders across four customers, minimum 49.99, maximum 199.98, average 114.25, with dates January 15–19, 2024.
-
-![Complete Athena data profile](docs/screenshots/27-query-complete-data-profile.png)
-
-| Profile field | Actual value |
-|---|---:|
-| total_records | 7 |
-| unique_customers | 4 |
-| min_order | 49.99 |
-| max_order | 199.98 |
-| avg_order | 114.25 |
-| earliest_order | 2024-01-15 |
-| latest_order | 2024-01-19 |
-
-The [executed notebook export](notebooks/workshop-executed.ipynb) preserves the notebook code and outputs, with the AWS account ID replaced in the exported file. Screenshots retain the original UI context and account identifiers; they contain synthetic workshop data. The repository remains private.
-
-## Run locally
-
-Python 3.11+; no AWS account required for this demo.
+Python 3.11+; the default demo runs without an AWS account.
 
 ```bash
 python3 -m venv .venv
@@ -177,69 +226,34 @@ pip install -e '.[dev]'
 
 BATCH=$(agent-ready run data/sample_orders.csv)
 agent-ready review "$BATCH"
-# After reviewing the measured report and explanation:
 agent-ready approve "$BATCH" --reviewer "Your Name"
 agent-ready release "$BATCH"
-
 pytest -q
 ```
 
-Before approval, only `artifacts/batches/<batch-id>/` exists. After approval,
-`artifacts/released/<batch-id>/orders.parquet` becomes available to consumers.
-Use `agent-ready reject "$BATCH" --reviewer "Your Name"` to exercise rejection
-on a fresh batch/root. A decision is final for that local batch; a second decision
-fails. The local reviewer name is an audit label, not an authentication mechanism.
+- **Before approval:** artifacts stay under `artifacts/batches/<batch-id>/`.
+- **After approval and release:** consumers receive `artifacts/released/<batch-id>/orders.parquet`.
+- **Reject a batch:** `agent-ready reject "$BATCH" --reviewer "Your Name"`.
+- Local reviewer names are audit labels; AWS approval uses Airflow access controls.
+- **Validation:** 33 automated tests passed; Python compilation and CloudFormation template lint also passed.
+- Optional Bedrock summaries use aggregate facts; the default local summary runs offline.
 
-Each batch contains Parquet, quarantine reasons, excluded rows, six rule results,
-a profile, an explanation and SHA-256 checksums. Replaying identical input and
-policy reuses the batch. Changed artifacts fail verification before release.
+## Code map
 
-The default explanation is deterministic and offline. To use real Bedrock with
-your normal AWS credential chain:
-
-```bash
-agent-ready run data/sample_orders.csv --root artifacts/bedrock \
-  --bedrock-model us.amazon.nova-lite-v1:0 --region us-east-1
-```
-
-Bedrock receives aggregate facts rather than raw customer records. AI text is
-advisory; it never repairs prices, executes generated code or approves a release.
-
-## Repository
-
-| Path | Purpose |
+| Path | Contents |
 |---|---|
-| `reference/workshop/` | Source recovered from the existing AWS account; account ID redacted |
-| `data/sample_orders.csv` | Original synthetic workshop fixture |
-| `src/agent_ready/` | Local ETL, checksummed review/release and S3 event handler |
-| `glue/transform.py` | AWS extension: per-object snapshot, DQDL and candidate output |
-| `dags/agent_ready_orders.py` | AWS extension: Glue → measured Athena/Bedrock → approval → release |
-| `infra/template.json` | SAM/CloudFormation extension for an existing MWAA environment |
-| `scripts/deploy_profiler.py` | Convert, deploy and run the workshop Serverless profiler |
-| `serverless/` | Actual converted profiler definition and Python source, account ID redacted |
-| `sql/` | Verification and data profiling queries |
-| `docs/evidence/` | Sanitized evidence of actual AWS and local results |
-| `tests/` | Data contract, release governance and event replay tests |
+| [reference/workshop/](reference/workshop/) | Original workshop Glue script and Airflow DAG |
+| [notebooks/](notebooks/) | Executed Studio notebook with outputs |
+| [scripts/](scripts/) | Serverless conversion and deployment scripts |
+| [serverless/](serverless/) | Profiler Python DAG and converted YAML |
+| [sql/](sql/) | Verification and profiling queries |
+| [data/](data/) | Original synthetic orders CSV |
+| [src/agent_ready/](src/agent_ready/) | Local validation, review, and release implementation |
+| [glue/](glue/), [dags/](dags/), [infra/](infra/) | Separate AWS extension implementation |
+| [tests/](tests/) | Data contract, governance, and replay tests |
+| [docs/evidence/](docs/evidence/) | Exported execution results |
 
-## What was completed
-
-All five workshop stages were verified in the live environment. Glue was rerun, all six DQ outcomes inspected, outputs browsed, the crawler run, the notebook DAG deployed, Airflow approval completed, Bedrock analysis generated, both Serverless approaches run successfully, and all three final SQL checks executed. Existing Studio infrastructure was reused. The extension adds measured summaries, exact decimal money, explicit release controls, tests, CI and infrastructure as code.
-
-See [AWS reproduction](docs/aws.md), [verification and limits](docs/verification.md),
-[project provenance](docs/provenance.md), and [resume/interview notes](docs/resume.md).
-
-## GitHub repository
-
-Repository: [GoparajuRajendra20/agent-ready-data-pipeline](https://github.com/GoparajuRajendra20/agent-ready-data-pipeline)
-
-The local `main` branch tracks `origin/main`. To publish future changes:
-
-```bash
-git add .
-git commit -m "Describe your changes"
-git push
-```
-
-Configure your Git author name and email if they are not already set.
-Generated data, environments and credentials are ignored.
-The workshop source is attributed in [NOTICE](NOTICE).
+- [AWS reproduction guide](docs/aws.md)
+- [Project provenance](docs/provenance.md)
+- [Resume and interview notes](docs/resume.md)
+- Workshop attribution: [NOTICE](NOTICE)
