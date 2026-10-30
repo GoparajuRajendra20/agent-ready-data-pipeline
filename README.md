@@ -63,6 +63,18 @@ flowchart TD
 | Quantity > 0 | Fail | Order `1011` has quantity `-2` |
 | Column count = 7 | Pass | Input has the expected seven columns |
 
+### Step 1 — Run the Glue job from SMUS
+
+- **Workflow:** Studio → Data processing jobs → `workshop-etl-transform` → Run.
+- **Output:** the submitted job finished **Succeeded** in **1m 34s**.
+
+![Glue job submitted from SMUS](docs/screenshots/03-glue-run-started.png)
+![Glue job succeeded with run duration](docs/screenshots/04-glue-run-succeeded.png)
+
+### Step 2 — Check the Data Quality tab
+
+- **Output:** six rules evaluated; four passed and two caught negative values.
+
 **Glue Data Quality results — the two failures are expected detections in the source data.**
 
 ![Six Glue DQDL outcomes: four passed and two failed](docs/screenshots/05-glue-data-quality-rule-details.png)
@@ -73,17 +85,29 @@ flowchart TD
 - **Catalog output:** `workshop-curated-crawler` completed and returned to `READY`; `workshop_db.orders` became available for SQL queries.
 - **Why it matters:** a successful ETL run can still detect bad input. The useful result is the clean/quarantine split, rather than every source rule passing.
 
-<details>
-<summary>Job execution, S3 outputs, and crawler evidence</summary>
+### Step 3 — Verify output in Data
 
-- [Glue run started](docs/screenshots/03-glue-run-started.png)
-- [Glue run succeeded](docs/screenshots/04-glue-run-succeeded.png)
-- [Curated Parquet object](docs/screenshots/06-curated-parquet-output.png)
-- [Quarantine Parquet object](docs/screenshots/07-quarantined-parquet-output.png)
-- [Crawler started in the notebook](docs/screenshots/08-crawler-started-notebook.png)
-- [Crawler READY and orders table registered](docs/screenshots/09-crawler-ready-orders-catalog.png)
+- **Curated:** `orders/` contains Parquet for seven valid completed orders.
+- **Quarantine:** `bad-records/` stores the two records with negative values.
+- **Result:** invalid rows are separated from the table consumed by Athena.
 
-</details>
+![Curated orders Parquet output in Studio Data](docs/screenshots/06-curated-parquet-output.png)
+![Quarantined Parquet output in Studio Data](docs/screenshots/07-quarantined-parquet-output.png)
+
+### Step 4 — Run the crawler
+
+- **Workflow:** the notebook starts `workshop-curated-crawler` and waits for completion.
+- **Output:** crawler state **READY**; catalog table **workshop_db.orders**.
+
+![Crawler started from the Studio notebook](docs/screenshots/08-crawler-started-notebook.png)
+![Crawler READY and orders table available](docs/screenshots/09-crawler-ready-orders-catalog.png)
+
+### Step 5 — Query the clean data in SMUS
+
+- **Output:** **7 records**, **799.74 revenue**; only qualified completed orders contribute to the total.
+
+![Clean-data SQL count and revenue result](docs/screenshots/25-query-record-count-and-revenue.png)
+
 
 ## 3. MWAA orchestration, Bedrock summary, and approval
 
@@ -106,13 +130,27 @@ flowchart TD
 - **Final result:** all four tasks succeeded.
 - **Baseline limitation:** the workshop Bedrock prompt contains fixed sample counts. The summary is explanatory text; the Airflow approval response is the actual decision.
 
-### Repair proposal demo
+**After approval — all four tasks completed successfully.**
+
+![DAG after human approval: all four tasks successful](docs/screenshots/15-airflow-approved-success.png)
+
+**Approval log — the task first deferred, then resumed after the decision.**
+
+![Clear approval log showing Deferred and Approved events](docs/screenshots/15-human-approval-resumed-log.png)
+
+### Step 5 — Self-healing analysis
 
 - **Input:** the two quarantined records and their failed quantity/price checks.
 - **Bedrock output:** a root-cause hypothesis, proposed PySpark repair code, vendor email draft, and recommended next action.
 - **Review finding:** the generated proposal replaced a negative quantity with `0` and a negative price with `0.01`. Zero still fails the quantity rule, and the replacement price has no source justification.
 - **Outcome:** the proposal remained advisory, the generated code was not applied, the email was not sent, and the records remained quarantined.
 - **Lesson:** generated repair code needs business validation before it can change financial data.
+
+**Self-healing output — generated diagnosis, code proposal, and vendor recommendation.**
+
+![Bedrock root-cause analysis output](docs/screenshots/16-bedrock-root-cause-output.png)
+![Generated PySpark repair proposal and vendor draft](docs/screenshots/16-bedrock-self-healing-analysis.png)
+![Vendor recommendation output](docs/screenshots/16-bedrock-vendor-recommendation.png)
 
 <details>
 <summary>DAG deployment, approval, and Bedrock evidence</summary>
@@ -122,7 +160,7 @@ flowchart TD
 - [Approval submitted](docs/screenshots/14-airflow-approval-submitted.png)
 - [DAG completed successfully](docs/screenshots/15-airflow-approved-success.png)
 - [Generated repair code and notification draft](docs/screenshots/16-bedrock-self-healing-analysis.png)
-- [Executed notebook with code and outputs](notebooks/workshop-executed.ipynb)
+- [Executed notebook with code and outputs](notebooks/orders-pipeline-crawler-bedrock-serverless.ipynb)
 
 </details>
 
@@ -147,9 +185,26 @@ flowchart TD
 - **Output:** a saved Serverless workflow with successful executions.
 - Three manual test runs completed successfully; durations were 1m 9s, 51s, and 46s.
 
+**Visual workflow — saved Athena profiling task.**
+
+![Visual workflow canvas with Athena profiling task](docs/screenshots/20-visual-profiler-saved-canvas.png)
+
 **Visual deployment result — the run history confirms successful workflow executions.**
 
 ![Successful Serverless visual profiler runs](docs/screenshots/23-visual-profiler-success.png)
+
+**Task output — the visual workflow's AthenaOperator completed successfully.**
+
+![Visual profiler run and successful Athena task](docs/screenshots/24-visual-profiler-task-success.png)
+
+**Actual query results from this workflow — retrieved using the Athena query ID in its task log.**
+
+- **Athena execution ID from the visual task:** `26897c7a-6bfd-4392-ba3a-44af2a2887ff`.
+- `get_query_results` returned the values below for that execution. The final Query Editor result screenshot shows the same profiling SQL and values.
+
+![Profiling SQL results matching the visual workflow output](docs/screenshots/27-query-complete-data-profile.png)
+
+- **Result:** 7 records, 4 customers, values 49.99–199.98, average 114.25, and dates 2024-01-15 through 2024-01-19.
 
 ### Notebook conversion and API deployment
 
@@ -190,20 +245,50 @@ flowchart TD
 | Average order value | **114.25** |
 | Order date range | **2024-01-15 → 2024-01-19** |
 
-**Count and revenue — only seven qualified orders contribute to the $799.74 total.**
+### Query 1 — Record count and revenue
+
+```sql
+SELECT COUNT(*) AS total_records,
+       ROUND(SUM(total_amount), 2) AS revenue
+FROM workshop_db.orders;
+```
+
+- **Actual output:** `total_records = 7`, `revenue = 799.74`.
 
 ![Athena result: seven orders and 799.74 revenue](docs/screenshots/25-query-record-count-and-revenue.png)
 
-**Quality check — all seven curated records have positive amounts and customer IDs.**
+### Query 2 — Data quality
+
+```sql
+SELECT COUNT(*) AS total,
+       COUNT(CASE WHEN total_amount <= 0 THEN 1 END) AS invalid_amounts,
+       COUNT(CASE WHEN customer_id IS NULL THEN 1 END) AS null_customers
+FROM workshop_db.orders;
+```
+
+- **Actual output:** `total = 7`, `invalid_amounts = 0`, `null_customers = 0`.
 
 ![Athena result: seven records, zero invalid amounts, zero null customers](docs/screenshots/26-query-zero-quality-issues.png)
 
-**Data profile — the structured metadata produced by the profiling query.**
+### Query 3 — Data profile
+
+```sql
+SELECT COUNT(*) AS total_records,
+       COUNT(DISTINCT customer_id) AS unique_customers,
+       ROUND(MIN(total_amount), 2) AS min_order,
+       ROUND(MAX(total_amount), 2) AS max_order,
+       ROUND(AVG(total_amount), 2) AS avg_order,
+       MIN(order_date) AS earliest_order,
+       MAX(order_date) AS latest_order
+FROM workshop_db.orders;
+```
+
+- **Actual output:** 7 records; 4 customers; min 49.99; max 199.98; average 114.25; dates 2024-01-15–2024-01-19.
 
 ![Profile with count, customers, value ranges, average, and dates](docs/screenshots/27-query-complete-data-profile.png)
 
 - [SQL queries](sql/)
-- [Executed notebook](notebooks/workshop-executed.ipynb)
+- [Executed notebook](notebooks/orders-pipeline-crawler-bedrock-serverless.ipynb)
 - [Verification record and run details](docs/verification.md)
 - Screenshots show synthetic workshop data and retain AWS account identifiers; exported source and notebook identifiers are redacted.
 
@@ -237,6 +322,13 @@ pytest -q
 - Local reviewer names are audit labels; AWS approval uses Airflow access controls.
 - **Validation:** 33 automated tests passed; Python compilation and CloudFormation template lint also passed.
 - Optional Bedrock summaries use aggregate facts; the default local summary runs offline.
+
+## Notebooks
+
+| Notebook | Purpose |
+|---|---|
+| **Orders Pipeline — Crawler, Bedrock and Serverless Deployment** | Crawler, catalog checks, DAG upload, self-healing proposal, YAML conversion/deployment, and visual workflow result retrieval |
+| **Workshop end-to-end verification** | The three final SQL verification queries in Studio Query Editor |
 
 ## Code map
 
