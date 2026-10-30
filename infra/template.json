@@ -1,0 +1,612 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Transform": "AWS::Serverless-2016-10-31",
+  "Description": "Agent-ready order pipeline extension for an existing MWAA environment",
+  "Parameters": {
+    "MwaaEnvironment": {
+      "Type": "String",
+      "Default": "workshop-airflow-env"
+    },
+    "MwaaExecutionRoleName": {
+      "Type": "String"
+    },
+    "BedrockModelId": {
+      "Type": "String",
+      "Default": "us.amazon.nova-lite-v1:0"
+    },
+    "ProjectName": {
+      "Type": "String",
+      "Default": "agent_ready",
+      "AllowedPattern": "[a-z][a-z0-9_]{2,30}"
+    }
+  },
+  "Resources": {
+    "RawBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "NotificationConfiguration": {
+          "EventBridgeConfiguration": {
+            "EventBridgeEnabled": true
+          }
+        }
+      }
+    },
+    "StagingBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      }
+    },
+    "ReleasedBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      }
+    },
+    "QuarantineBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      }
+    },
+    "CodeBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      }
+    },
+    "StagingDatabase": {
+      "Type": "AWS::Glue::Database",
+      "Properties": {
+        "CatalogId": {
+          "Ref": "AWS::AccountId"
+        },
+        "DatabaseInput": {
+          "Name": {
+            "Fn::Sub": "${ProjectName}_staging"
+          }
+        }
+      }
+    },
+    "ReleasedDatabase": {
+      "Type": "AWS::Glue::Database",
+      "Properties": {
+        "CatalogId": {
+          "Ref": "AWS::AccountId"
+        },
+        "DatabaseInput": {
+          "Name": {
+            "Fn::Sub": "${ProjectName}_released"
+          }
+        }
+      }
+    },
+    "GlueRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "glue.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "GlueOrders",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "RawBucket",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "StagingBucket",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "QuarantineBucket",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "CodeBucket",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${RawBucket.Arn}/*"
+                    },
+                    {
+                      "Fn::Sub": "${StagingBucket.Arn}/*"
+                    },
+                    {
+                      "Fn::Sub": "${QuarantineBucket.Arn}/*"
+                    },
+                    {
+                      "Fn::Sub": "${CodeBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:PutMetricData",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "glue:PublishDataQuality",
+                    "glue:GetDataQualityResult"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "GlueJob": {
+      "Type": "AWS::Glue::Job",
+      "Properties": {
+        "Role": {
+          "Fn::GetAtt": [
+            "GlueRole",
+            "Arn"
+          ]
+        },
+        "GlueVersion": "4.0",
+        "WorkerType": "G.1X",
+        "NumberOfWorkers": 2,
+        "Timeout": 15,
+        "MaxRetries": 0,
+        "ExecutionProperty": {
+          "MaxConcurrentRuns": 1
+        },
+        "Command": {
+          "Name": "glueetl",
+          "PythonVersion": "3",
+          "ScriptLocation": {
+            "Fn::Sub": "s3://${CodeBucket}/scripts/transform.py"
+          }
+        },
+        "DefaultArguments": {
+          "--job-language": "python",
+          "--enable-metrics": "true",
+          "--enable-continuous-cloudwatch-log": "true",
+          "--TempDir": {
+            "Fn::Sub": "s3://${StagingBucket}/temp/"
+          }
+        }
+      }
+    },
+    "Workgroup": {
+      "Type": "AWS::Athena::WorkGroup",
+      "Properties": {
+        "WorkGroupConfiguration": {
+          "EnforceWorkGroupConfiguration": true,
+          "BytesScannedCutoffPerQuery": 1000000000,
+          "ResultConfiguration": {
+            "OutputLocation": {
+              "Fn::Sub": "s3://${StagingBucket}/athena-results/"
+            },
+            "EncryptionConfiguration": {
+              "EncryptionOption": "SSE_S3"
+            }
+          }
+        },
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-analytics"
+        }
+      }
+    },
+    "TriggerDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "Trigger": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Runtime": "python3.13",
+        "Handler": "agent_ready.trigger.handler",
+        "CodeUri": "../src/",
+        "Timeout": 30,
+        "Environment": {
+          "Variables": {
+            "RAW_BUCKET": {
+              "Ref": "RawBucket"
+            },
+            "MWAA_ENVIRONMENT": {
+              "Ref": "MwaaEnvironment"
+            }
+          }
+        },
+        "EventInvokeConfig": {
+          "MaximumRetryAttempts": 2,
+          "DestinationConfig": {
+            "OnFailure": {
+              "Type": "SQS",
+              "Destination": {
+                "Fn::GetAtt": [
+                  "TriggerDLQ",
+                  "Arn"
+                ]
+              }
+            }
+          }
+        },
+        "Policies": [
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "airflow:InvokeRestApi",
+                  "airflow:CreateWebLoginToken"
+                ],
+                "Resource": {
+                  "Fn::Sub": "arn:${AWS::Partition}:airflow:${AWS::Region}:${AWS::AccountId}:role/${MwaaEnvironment}/Op"
+                }
+              }
+            ]
+          }
+        ],
+        "Events": {
+          "ObjectArrived": {
+            "Type": "EventBridgeRule",
+            "Properties": {
+              "Pattern": {
+                "source": [
+                  "aws.s3"
+                ],
+                "detail-type": [
+                  "Object Created"
+                ],
+                "detail": {
+                  "bucket": {
+                    "name": [
+                      {
+                        "Ref": "RawBucket"
+                      }
+                    ]
+                  },
+                  "object": {
+                    "key": [
+                      {
+                        "prefix": "incoming/"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "MwaaPipelinePolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": {
+          "Fn::Sub": "${AWS::StackName}-pipeline"
+        },
+        "Roles": [
+          {
+            "Ref": "MwaaExecutionRoleName"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "glue:GetJob",
+                "glue:StartJobRun",
+                "glue:GetJobRun",
+                "glue:GetJobRuns",
+                "glue:BatchStopJobRun"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${GlueJob}"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "glue:GetTable",
+                "glue:GetTables",
+                "glue:GetDatabase",
+                "glue:CreateTable"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${StagingDatabase}"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${ReleasedDatabase}"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${StagingDatabase}/*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${ReleasedDatabase}/*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:GetBucketLocation"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "RawBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::GetAtt": [
+                    "StagingBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::GetAtt": [
+                    "ReleasedBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::GetAtt": [
+                    "QuarantineBucket",
+                    "Arn"
+                  ]
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:PutObject"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "${StagingBucket.Arn}/*"
+                },
+                {
+                  "Fn::Sub": "${ReleasedBucket.Arn}/*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "athena:StartQueryExecution",
+                "athena:GetQueryExecution",
+                "athena:GetQueryResults",
+                "athena:StopQueryExecution"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${Workgroup}"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "bedrock:InvokeModel",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "RawBucket": {
+      "Value": {
+        "Ref": "RawBucket"
+      }
+    },
+    "StagingBucket": {
+      "Value": {
+        "Ref": "StagingBucket"
+      }
+    },
+    "ReleasedBucket": {
+      "Value": {
+        "Ref": "ReleasedBucket"
+      }
+    },
+    "QuarantineBucket": {
+      "Value": {
+        "Ref": "QuarantineBucket"
+      }
+    },
+    "CodeBucket": {
+      "Value": {
+        "Ref": "CodeBucket"
+      }
+    },
+    "StagingDatabase": {
+      "Value": {
+        "Ref": "StagingDatabase"
+      }
+    },
+    "ReleasedDatabase": {
+      "Value": {
+        "Ref": "ReleasedDatabase"
+      }
+    },
+    "GlueJob": {
+      "Value": {
+        "Ref": "GlueJob"
+      }
+    },
+    "Workgroup": {
+      "Value": {
+        "Ref": "Workgroup"
+      }
+    },
+    "AirflowVariable": {
+      "Value": {
+        "Fn::Sub": [
+          "{\"raw_bucket\": \"${RawBucket}\", \"staging_bucket\": \"${StagingBucket}\", \"released_bucket\": \"${ReleasedBucket}\", \"quarantine_bucket\": \"${QuarantineBucket}\", \"staging_database\": \"${StagingDatabase}\", \"released_database\": \"${ReleasedDatabase}\", \"glue_job\": \"${GlueJob}\", \"athena_workgroup\": \"${Workgroup}\", \"region\": \"${AWS::Region}\", \"bedrock_model\": \"${BedrockModelId}\"}",
+          {}
+        ]
+      }
+    }
+  }
+}

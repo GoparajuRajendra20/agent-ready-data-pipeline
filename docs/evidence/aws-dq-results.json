@@ -1,0 +1,10 @@
+{
+  "Results": [
+    {
+      "ResultId": "dqresult-f8de3b3410f33a36d1ef8f4f70c8c2df306b1f2b",
+      "JobName": "workshop-etl-transform",
+      "JobRunId": "jr_5409d25f6a26921ff04e1e88b41303c34899c11fd2270ad3a9ccefe4badb4efa",
+      "StartedOn": "2026-10-27 18:23:02.630000+00:00"
+    }
+  ]
+}

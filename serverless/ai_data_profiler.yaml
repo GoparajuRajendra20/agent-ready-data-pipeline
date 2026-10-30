@@ -1,0 +1,56 @@
+ai_data_profiler:
+  dag_id: ai_data_profiler
+  params: {}
+  default_args: {}
+  schedule: None
+  tasks:
+    profile_orders_data:
+      operator: airflow.providers.amazon.aws.operators.athena.AthenaOperator
+      aws_conn_id: aws_default
+      catalog: AwsDataCatalog
+      database: workshop_db
+      deferrable: false
+      log_query: true
+      max_polling_attempts: 999999
+      outlets: []
+      output_location: s3://workshop-curated-data-000000000000/profiling-results/
+      params: {}
+      priority_weight: 1
+      query: SELECT COUNT(*) as total_records, COUNT(DISTINCT customer_id) as unique_customers,
+        ROUND(MIN(total_amount),2) as min_order, ROUND(MAX(total_amount),2) as max_order,
+        ROUND(AVG(total_amount),2) as avg_order, MIN(order_date) as earliest_order,
+        MAX(order_date) as latest_order FROM workshop_db.orders
+      query_execution_context: {}
+      result_configuration: {}
+      retries: 0
+      retry_delay:
+        __type__: datetime.timedelta
+        seconds: 300.0
+      retry_exponential_backoff: false
+      sleep_time: 30
+      start_date:
+        __type__: datetime.datetime
+        year: 2024
+        month: 1
+        day: 1
+      task_id: profile_orders_data
+      trigger_rule: all_success
+      wait_for_downstream: false
+      workgroup: primary
+      dependencies: []
+  auto_register: true
+  catchup: false
+  dag_display_name: ai_data_profiler
+  fail_fast: false
+  max_active_runs: 16
+  max_active_tasks: 16
+  max_consecutive_failed_dag_runs: 0
+  owner_links: {}
+  render_template_as_native_obj: false
+  start_date:
+    __type__: datetime.datetime
+    year: 2024
+    month: 1
+    day: 1
+  tags: []
+  template_undefined: jinja2.runtime.StrictUndefined

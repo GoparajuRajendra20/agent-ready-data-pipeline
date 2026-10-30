@@ -1,0 +1,91 @@
+{
+  "UpdateCount": 0,
+  "ResultSet": {
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "total_records"
+          },
+          {
+            "VarCharValue": "revenue"
+          },
+          {
+            "VarCharValue": "invalid_amounts"
+          },
+          {
+            "VarCharValue": "null_customers"
+          }
+        ]
+      },
+      {
+        "Data": [
+          {
+            "VarCharValue": "7"
+          },
+          {
+            "VarCharValue": "799.74"
+          },
+          {
+            "VarCharValue": "0"
+          },
+          {
+            "VarCharValue": "0"
+          }
+        ]
+      }
+    ],
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "total_records",
+          "Label": "total_records",
+          "Type": "bigint",
+          "Precision": 19,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": false
+        },
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "revenue",
+          "Label": "revenue",
+          "Type": "double",
+          "Precision": 17,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": false
+        },
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "invalid_amounts",
+          "Label": "invalid_amounts",
+          "Type": "bigint",
+          "Precision": 19,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": false
+        },
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "null_customers",
+          "Label": "null_customers",
+          "Type": "bigint",
+          "Precision": 19,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": false
+        }
+      ]
+    }
+  }
+}

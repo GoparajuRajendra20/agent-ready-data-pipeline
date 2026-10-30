@@ -1,0 +1,100 @@
+"""Local batch staging and explicit release state machine."""
+import hashlib
+import json
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from .core import FIELDS, POLICY_VERSION, evaluate, explain, profile
+
+
+def dump(path, value):
+    path.write_text(json.dumps(value, indent=2, default=str) + "\n")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validate_batch(batch):
+    manifest = json.loads((batch / "manifest.json").read_text())
+    for name, expected in manifest["sha256"].items():
+        if digest(batch / name) != expected:
+            raise ValueError(f"Batch artifact changed: {name}")
+    return json.loads((batch / "report.json").read_text())
+
+
+def run(source, root, bedrock=None, model_id=None):
+    content = Path(source).read_bytes()
+    batch_id = hashlib.sha256(content + POLICY_VERSION.encode()).hexdigest()[:20]
+    batch = Path(root) / "batches" / batch_id
+    if batch.exists():
+        validate_batch(batch)
+        return batch
+    clean, bad, excluded, report = evaluate(content)
+    if not clean:
+        raise ValueError("No eligible records: release cannot proceed")
+    batch.parent.mkdir(parents=True, exist_ok=True)
+    # A temporary sibling prevents failed writes becoming a completed batch.
+    import tempfile
+    temp = Path(tempfile.mkdtemp(prefix=".staging-", dir=batch.parent))
+    try:
+        fields = [pa.field(f, pa.int32() if f == "quantity" else
+                           pa.decimal128(18, 2) if f == "price" else pa.string()) for f in FIELDS]
+        schema = pa.schema(fields + [pa.field("total_amount", pa.decimal128(18, 2))])
+        pq.write_table(pa.Table.from_pylist(clean, schema=schema), temp / "curated.parquet", compression="snappy")
+        dump(temp / "quarantine.json", bad)
+        dump(temp / "excluded.json", excluded)
+        dump(temp / "report.json", report)
+        dump(temp / "profile.json", profile(clean))
+        (temp / "review.txt").write_text(explain(report, bedrock, model_id) + "\n")
+        dump(temp / "manifest.json", {"batch_id": batch_id, "policy_version": POLICY_VERSION,
+                                    "sha256": {p.name: digest(p) for p in sorted(temp.iterdir())}})
+        temp.rename(batch)
+    except BaseException:
+        shutil.rmtree(temp)
+        raise
+    return batch
+
+
+def decide(batch, decision, reviewer):
+    batch = Path(batch)
+    report = validate_batch(batch)
+    if decision not in {"approve", "reject"} or not reviewer.strip():
+        raise ValueError("Provide approve/reject and a named reviewer")
+    if report["curated_records"] <= 0:
+        raise ValueError("Empty batches cannot be approved")
+    record = {"decision": decision, "reviewer": reviewer.strip(),
+              "at": datetime.now(timezone.utc).isoformat(),
+              "manifest_sha256": digest(batch / "manifest.json")}
+    with (batch / "decision.json").open("x") as f:
+        json.dump(record, f, indent=2)
+    return record
+
+
+def release(batch, root):
+    batch = Path(batch)
+    validate_batch(batch)
+    decision = json.loads((batch / "decision.json").read_text())
+    if decision["decision"] != "approve" or decision["manifest_sha256"] != digest(batch / "manifest.json"):
+        raise ValueError("Release requires approval for the exact batch manifest")
+    target = Path(root) / "released" / batch.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        if digest(target / "orders.parquet") != digest(batch / "curated.parquet"):
+            raise ValueError("Released content differs from approved content")
+        return target
+    import tempfile
+    temp = Path(tempfile.mkdtemp(prefix=".release-", dir=target.parent))
+    try:
+        shutil.copy2(batch / "curated.parquet", temp / "orders.parquet")
+        shutil.copy2(batch / "decision.json", temp / "decision.json")
+        shutil.copy2(batch / "profile.json", temp / "profile.json")
+        temp.rename(target)
+    except BaseException:
+        shutil.rmtree(temp)
+        raise
+    return target

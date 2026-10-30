@@ -1,0 +1,9 @@
+{
+  "total_records": 7,
+  "unique_customers": 4,
+  "min_order": "49.99",
+  "max_order": "199.98",
+  "avg_order": "114.25",
+  "earliest_order": "2024-01-15",
+  "latest_order": "2024-01-19"
+}

@@ -1,0 +1,1 @@
+Processed 12 records: 7 completed orders qualified, 2 were quarantined and 3 were excluded by status. Qualified revenue is 799.74; human approval is required before release.

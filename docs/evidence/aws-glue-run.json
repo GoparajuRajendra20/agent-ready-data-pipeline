@@ -1,0 +1,27 @@
+{
+  "job_name": "workshop-etl-transform",
+  "glue_version": "4.0",
+  "run": {
+    "Id": "jr_5409d25f6a26921ff04e1e88b41303c34899c11fd2270ad3a9ccefe4badb4efa",
+    "Attempt": 0,
+    "JobName": "workshop-etl-transform",
+    "JobMode": "SCRIPT",
+    "JobRunQueuingEnabled": false,
+    "StartedOn": "2026-10-27 18:21:34.442000+00:00",
+    "LastModifiedOn": "2026-10-27 18:23:27.535000+00:00",
+    "CompletedOn": "2026-10-27 18:23:27.535000+00:00",
+    "JobRunState": "SUCCEEDED",
+    "PredecessorRuns": [],
+    "AllocatedCapacity": 2,
+    "ExecutionTime": 105,
+    "Timeout": 2880,
+    "MaxCapacity": 2.0,
+    "WorkerType": "G.1X",
+    "NumberOfWorkers": 2,
+    "LogGroupName": "/aws-glue/jobs",
+    "GlueVersion": "4.0",
+    "DPUSeconds": 210.0
+  },
+  "catalog_table": "workshop_db.orders",
+  "catalog_record_count": 7
+}

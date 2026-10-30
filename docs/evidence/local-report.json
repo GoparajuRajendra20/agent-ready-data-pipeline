@@ -1,0 +1,39 @@
+{
+  "policy_version": "2026-10-v1",
+  "source_sha256": "ce7db130a18bf067dba03712dd26dcf6d459b4fb4526e4ddb88b11568327e9aa",
+  "input_records": 12,
+  "curated_records": 7,
+  "quarantined_records": 2,
+  "excluded_records": 3,
+  "revenue": "799.74",
+  "rules": [
+    {
+      "rule": "RowCount > 0",
+      "outcome": "Passed"
+    },
+    {
+      "rule": "Completeness \"order_id\" = 1.0",
+      "outcome": "Passed"
+    },
+    {
+      "rule": "Completeness \"customer_id\" > 0.95",
+      "outcome": "Passed"
+    },
+    {
+      "rule": "ColumnValues \"price\" > 0",
+      "outcome": "Failed"
+    },
+    {
+      "rule": "ColumnValues \"quantity\" > 0",
+      "outcome": "Failed"
+    },
+    {
+      "rule": "ColumnCount = 7",
+      "outcome": "Passed"
+    }
+  ],
+  "quarantine_reasons": {
+    "quantity_must_be_positive_integer": 1,
+    "price_must_be_positive_finite_number": 1
+  }
+}

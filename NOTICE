@@ -1,0 +1,9 @@
+Derived from participation in the AWS Boston event workshop:
+“Build Event-Driven Data Pipelines using SageMaker Unified Studio, Glue, Athena and MWAA.”
+
+Workshop reference:
+https://catalog.us-east-1.prod.workshops.aws/event/dashboard/en-US/workshop/introduction
+
+reference/workshop/ contains recovered workshop baseline source with the AWS
+account ID redacted. AWS service names and trademarks belong to their owners.
+Additional local tooling and extension code were authored with AI assistance.

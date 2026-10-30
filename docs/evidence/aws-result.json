@@ -1,0 +1,21 @@
+{
+  "WorkflowArn": "arn:aws:airflow-serverless:us-east-1:000000000000:workflow/ai-data-profiler-notebook-61P1t3YaT4",
+  "WorkflowVersion": "6842e6da9e4193000d1eeedaea11c328",
+  "RunId": "dmmcfenbmBRZCsT",
+  "RunType": "ON_DEMAND",
+  "OverrideParameters": {
+    "mwaa_serverless_workflow_id": "ai-data-profiler-notebook-61P1t3YaT4"
+  },
+  "RunDetail": {
+    "WorkflowArn": "arn:aws:airflow-serverless:us-east-1:000000000000:workflow/ai-data-profiler-notebook-61P1t3YaT4",
+    "StartedOn": "2026-10-30 08:10:14.647472+00:00",
+    "CreatedAt": "2026-10-30 08:10:05.099249+00:00",
+    "CompletedOn": "2026-10-30 08:10:59.998422+00:00",
+    "ModifiedAt": "2026-10-30 08:12:14.097247+00:00",
+    "Duration": 45,
+    "TaskInstances": [
+      "ex_65f8abae-ea8b-4873-8341-a9f49c80aa83_profile_orders_data_1"
+    ],
+    "RunState": "SUCCESS"
+  }
+}
