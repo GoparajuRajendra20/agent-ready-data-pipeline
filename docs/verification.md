@@ -16,9 +16,11 @@ The Serverless run started at 04:10:14 and completed at 04:10:59 America/New_Yor
 It was API-triggered against the existing workshop data; no additional MWAA
 environment, SMUS domain or IAM role was provisioned for that run.
 
-The six-rule/four-pass/two-fail result is reproduced locally from the downloaded
-fixture and recovered DQDL. The included AWS DQ listing establishes publication
-of the original result; it is not the full per-rule AWS result response.
+## Fresh UI walkthrough
+
+All five stages were exercised again through Studio and Airflow. See the root README for the screenshot sequence. The new Glue run succeeded in 94 seconds; its Data quality tab directly shows all six rules (four passed, price and quantity failed). The crawler returned READY and listed orders. Airflow run `manual__2026-10-30T08:36:00.266283+00:00` paused for approval and then succeeded after approval. Both visual and notebook Serverless profilers succeeded. Notebook run `rYdQ4V7LJTRWY9k` reported SUCCESS in 49 seconds. Three final Studio SQL queries returned the expected count, revenue, zero quality issues, and profile.
+
+The original JSON evidence below predates this fresh walkthrough; screenshots and the executed notebook export provide the new evidence. Screenshots retain account identifiers; exported notebook/source identifiers are redacted. Existing Studio setup and connection were inspected and reused, not recreated.
 
 ## Local extension
 
