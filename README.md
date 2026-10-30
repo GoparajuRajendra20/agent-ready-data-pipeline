@@ -105,19 +105,18 @@ explicit release controls, tests, CI and infrastructure as code.
 See [AWS reproduction](docs/aws.md), [verification and limits](docs/verification.md),
 [project provenance](docs/provenance.md), and [resume/interview notes](docs/resume.md).
 
-## Push to your Git repository
+## GitHub repository
 
-This folder is a standalone Git repository. Create an empty repository on GitHub,
-then run from this folder (replace the URL):
+Repository: [GoparajuRajendra20/agent-ready-data-pipeline](https://github.com/GoparajuRajendra20/agent-ready-data-pipeline)
 
-Configure your Git author name and email first if they are not already set.
+The local `main` branch tracks `origin/main`. To publish future changes:
 
 ```bash
 git add .
-git commit -m "Build agent-ready data pipeline portfolio"
-git remote add origin https://github.com/YOUR_USERNAME/agent-ready-data-pipeline.git
-git push -u origin main
+git commit -m "Describe your changes"
+git push
 ```
 
-Generated data, environments and credentials are ignored. No remote is configured.
+Configure your Git author name and email if they are not already set.
+Generated data, environments and credentials are ignored.
 The workshop source is attributed in [NOTICE](NOTICE).
