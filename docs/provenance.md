@@ -10,7 +10,7 @@ AWS environment was inspected on October 30, 2026.
 - `reference/workshop/transform.py` was downloaded from the Glue job's configured
   script location. The existing Glue 4.0 run succeeded on October 27, 2026.
 - `reference/workshop/agentic_data_pipeline.py` was downloaded from the existing
-  MWAA DAG bucket. Only the account ID was replaced with `000000000000`.
+  MWAA DAG bucket. The account ID was replaced with `000000000000`. Later explanatory comments document its fixed-count prompt and approval behavior without changing executable logic.
 - The existing Glue catalog registered `workshop_db.orders` with seven rows.
 - The latest traditional DAG had succeeded through S3 verification, Athena and
   Bedrock, and was waiting for approval. The approval task subsequently showed
@@ -22,6 +22,8 @@ The original DAG's Bedrock prompt contains fixed expected metrics. Its successfu
 Bedrock task proves an invocation completed, not that the model independently
 validated the data. The separate Athena evidence and local reproduction establish
 the measured sample results.
+
+Both recovered Python scripts now include explanatory comments; their executable workshop logic is preserved. The maintained local and Serverless code was subsequently split into responsibility-specific modules. The historical executed notebook was not rewritten to imply that the refactored code ran during the event.
 
 ## Portfolio additions
 

@@ -320,7 +320,7 @@ pytest -q
 - **After approval and release:** consumers receive `artifacts/released/<batch-id>/orders.parquet`.
 - **Reject a batch:** `agent-ready reject "$BATCH" --reviewer "Your Name"`.
 - Local reviewer names are audit labels; AWS approval uses Airflow access controls.
-- **Validation:** 33 automated tests passed; Python compilation and CloudFormation template lint also passed.
+- **Validation:** 39 automated tests passed; Python compilation and CloudFormation template lint also passed.
 - Optional Bedrock summaries use aggregate facts; the default local summary runs offline.
 
 ## Notebooks
@@ -329,6 +329,28 @@ pytest -q
 |---|---|
 | **Orders Pipeline — Crawler, Bedrock and Serverless Deployment** | Crawler, catalog checks, DAG upload, self-healing proposal, YAML conversion/deployment, and visual workflow result retrieval |
 | **Workshop end-to-end verification** | The three final SQL verification queries in Studio Query Editor |
+
+## Extracted workshop code and modular implementation
+
+- **Recovered from the Glue job's S3 script location:** [original Glue ETL](reference/workshop/transform.py), including the six DQDL rules and curated/quarantine writes.
+- **Recovered from the MWAA DAG bucket:** [original Airflow DAG](reference/workshop/agentic_data_pipeline.py), with S3 verification → Athena → Bedrock → human approval. Its account ID is redacted.
+- **Downloaded from the raw bucket:** [sample orders](data/sample_orders.csv).
+- **Added afterward:** the local package, release gate, tests, Serverless tooling, and separate AWS extension. The recovered scripts retain their executable logic with added explanatory comments; the executed notebook remains historical evidence.
+
+| Module | Responsibility |
+|---|---|
+| `policy.py` | Input columns, quality rule labels, policy version, decimal money rounding |
+| `quality.py` | Validate CSV records and route them to curated, quarantine, or status exclusions |
+| `profiling.py` | Calculate count, customer, value, and date-range metadata |
+| `explanation.py` | Produce offline or Bedrock review summaries from measured facts |
+| `local.py` | Stage files, verify checksums, record decisions, and release approved batches |
+| `serverless.py` | Generate/convert the profiler DAG, deploy YAML, and monitor an existing run |
+| `core.py` | Preserve the original import interface for existing callers |
+
+- CLI and notebook entry points call the shared modules; importing the notebook scripts no longer starts AWS work.
+- To use the maintained notebook cells, install this repository in the notebook kernel with `pip install -e .`, then run conversion and deployment in the same kernel.
+- Glue and MWAA deployment entry points remain self-contained because they run in different managed runtimes. The local package is not an implicit dependency of those AWS files.
+- Refactored code is validated locally; the workshop event has ended, so this revision was not redeployed to AWS.
 
 ## Code map
 

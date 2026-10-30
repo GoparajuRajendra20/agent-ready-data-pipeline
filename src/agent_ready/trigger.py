@@ -8,11 +8,13 @@ from botocore.exceptions import ClientError
 
 
 def handler(event, context):
+    """Translate a raw-object event into one repeatable Airflow DAG run identity."""
     detail = event["detail"]
     bucket, obj = detail["bucket"]["name"], detail["object"]
     key, etag = obj["key"], obj["etag"].strip('"')
     if bucket != os.environ["RAW_BUCKET"] or not key.startswith("incoming/") or not key.endswith(".csv"):
         return {"ignored": True}
+    # Object identity, including its version, makes event replays reuse a run ID.
     identity = json.dumps([bucket, key, etag, obj.get("version-id")], separators=(",", ":"))
     batch = hashlib.sha256(identity.encode()).hexdigest()[:20]
     try:

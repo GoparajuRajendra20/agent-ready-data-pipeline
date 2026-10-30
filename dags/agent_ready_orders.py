@@ -18,10 +18,12 @@ from airflow.providers.standard.operators.hitl import ApprovalOperator
 
 
 def config():
+    """Read environment configuration at task execution time, not during DAG parsing."""
     return Variable.get("agent_ready_config", deserialize_json=True)
 
 
 def batch_id(context):
+    """Validate the event-provided identifier before using it in SQL or S3 paths."""
     batch = context["dag_run"].conf["batch_id"]
     if not re.fullmatch(r"[a-f0-9]{20}", batch):
         raise ValueError("Invalid batch ID")
@@ -29,11 +31,13 @@ def batch_id(context):
 
 
 def objects(s3, bucket, prefix):
+    """List only Parquet objects, including batches spanning multiple S3 pages."""
     return [o for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
             for o in page.get("Contents", []) if o["Key"].endswith(".parquet")]
 
 
 def register_table(glue, database, name, location):
+    """Register a batch-specific external table without moving an existing table."""
     columns = [{"Name": n, "Type": t} for n, t in [
         ("order_id", "string"), ("customer_id", "string"), ("product_name", "string"),
         ("quantity", "int"), ("price", "decimal(18,2)"), ("order_date", "string"),
@@ -52,6 +56,7 @@ def register_table(glue, database, name, location):
 
 
 def verify_candidate(**context):
+    """Require staged Parquet and remember object ETags for the later release check."""
     cfg, batch = config(), batch_id(context)
     s3 = boto3.client("s3")
     parquet = objects(s3, cfg["staging_bucket"], f"batches/{batch}/orders/")
@@ -63,6 +68,7 @@ def verify_candidate(**context):
 
 
 def summarize(**context):
+    """Reconcile Athena measurements with the ETL report before asking Bedrock to explain."""
     cfg, batch = config(), batch_id(context)
     ti, s3 = context["ti"], boto3.client("s3")
     query_id = ti.xcom_pull(task_ids="athena_quality_check")
@@ -88,6 +94,7 @@ def summarize(**context):
 
 
 def publish(**context):
+    """Publish only after approval, provided the reviewed files and report are unchanged."""
     cfg, batch = config(), batch_id(context)
     s3, ti = boto3.client("s3"), context["ti"]
     original = ti.xcom_pull(task_ids="verify_candidate")

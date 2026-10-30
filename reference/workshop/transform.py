@@ -1,3 +1,9 @@
+"""Recovered workshop Glue job; explanatory comments added after extraction.
+
+Glue runs this file with the bucket arguments supplied by the job configuration.
+DQDL publishes dataset-level rule outcomes; the filters below route individual
+records. The executable workshop logic is preserved for provenance.
+"""
 import sys
 from awsglue.transforms import *
 from awsglue.dynamicframe import DynamicFrame
@@ -6,6 +12,7 @@ from pyspark.context import SparkContext
 from awsglue.context import GlueContext
 from awsglue.job import Job
 from awsgluedq.transforms import EvaluateDataQuality
+# Resolve environment-specific buckets at runtime; do not embed credentials.
 args = getResolvedOptions(sys.argv, ['JOB_NAME', 'RAW_BUCKET', 'CURATED_BUCKET', 'QUARANTINE_BUCKET'])
 sc = SparkContext()
 glueContext = GlueContext(sc)
@@ -50,7 +57,9 @@ dq_results = EvaluateDataQuality.apply(
 # Get pass/fail results
 dq_results_df = dq_results.toDF()
 dq_results_df.show(truncate=False)
-# Split: good data vs bad data (DQ-based quarantine)
+# Aggregate DQ results do not automatically split rows. These explicit filters
+# reproduce the workshop row policy. Pending/cancelled valid rows are excluded.
+# Baseline limitation: null/unparseable numerics are not explicitly quarantined.
 valid_df = raw_df.filter((raw_df.status == "completed") & (raw_df.price > 0) & (raw_df.quantity > 0))
 invalid_df = raw_df.filter((raw_df.price <= 0) | (raw_df.quantity <= 0))
 # Transform valid data

@@ -8,18 +8,24 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .core import FIELDS, POLICY_VERSION, evaluate, explain, profile
+from .policy import FIELDS, POLICY_VERSION
+from .quality import evaluate
+from .explanation import explain
+from .profiling import profile
 
 
 def dump(path, value):
+    """Write a human-readable JSON artifact, preserving decimal values as strings."""
     path.write_text(json.dumps(value, indent=2, default=str) + "\n")
 
 
 def digest(path):
+    """Hash artifact bytes so review and release refer to the same contents."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def validate_batch(batch):
+    """Reject altered artifacts before reading the batch report."""
     manifest = json.loads((batch / "manifest.json").read_text())
     for name, expected in manifest["sha256"].items():
         if digest(batch / name) != expected:
@@ -28,6 +34,7 @@ def validate_batch(batch):
 
 
 def run(source, root, bedrock=None, model_id=None):
+    """Stage one deterministic batch; do not publish it to consumers."""
     content = Path(source).read_bytes()
     batch_id = hashlib.sha256(content + POLICY_VERSION.encode()).hexdigest()[:20]
     batch = Path(root) / "batches" / batch_id
@@ -61,6 +68,7 @@ def run(source, root, bedrock=None, model_id=None):
 
 
 def decide(batch, decision, reviewer):
+    """Record a single final decision tied to the current manifest."""
     batch = Path(batch)
     report = validate_batch(batch)
     if decision not in {"approve", "reject"} or not reviewer.strip():
@@ -76,6 +84,7 @@ def decide(batch, decision, reviewer):
 
 
 def release(batch, root):
+    """Publish only the exact artifacts covered by an approval."""
     batch = Path(batch)
     validate_batch(batch)
     decision = json.loads((batch / "decision.json").read_text())

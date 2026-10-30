@@ -1,4 +1,8 @@
+"""Recovered four-task workshop DAG; explanatory comments added after extraction.
 
+Account ID is redacted. This snapshot uses the workshop's fixed-count prompt;
+it is retained separately from the measured, release-gated extension.
+"""
 from airflow import DAG
 from airflow.providers.amazon.aws.operators.athena import AthenaOperator
 from airflow.providers.standard.operators.hitl import ApprovalOperator
@@ -11,6 +15,7 @@ ACCOUNT_ID = "000000000000"
 CURATED_BUCKET = f"workshop-curated-data-{ACCOUNT_ID}"
 
 def verify_data_exists(**context):
+    # Baseline checks object presence, not Parquet contents or complete pagination.
     s3 = boto3.client("s3")
     resp = s3.list_objects_v2(Bucket=CURATED_BUCKET, Prefix="orders/")
     count = len(resp.get("Contents", []))
@@ -21,6 +26,7 @@ def verify_data_exists(**context):
 def bedrock_summarize_dq(**context):
     """Use Amazon Bedrock to generate a plain-English summary for the reviewer."""
     bedrock = boto3.client("bedrock-runtime", region_name="us-east-1")
+    # Counts are supplied by the sample prompt, not independently inferred by AI.
     prompt = "Summarize this data pipeline run for a human reviewer: ETL processed 12 CSV records. 7 valid completed orders written to curated bucket as Parquet. 2 invalid records with negative price/quantity were quarantined. Athena validated 7 records with 0 quality issues. Provide a concise 2-sentence approval summary."
     response = bedrock.converse(
         modelId="us.amazon.nova-lite-v1:0",
@@ -43,6 +49,7 @@ with DAG(
         python_callable=verify_data_exists,
     )
 
+    # This task executes SQL; this baseline does not reject a nonzero invalid count.
     t_athena = AthenaOperator(
         task_id="athena_quality_check",
         query="SELECT COUNT(*) as total, COUNT(CASE WHEN total_amount <= 0 THEN 1 END) as invalid FROM workshop_db.orders",
@@ -55,6 +62,7 @@ with DAG(
         python_callable=bedrock_summarize_dq,
     )
 
+    # Approval pauses orchestration. Curated data was already written by Glue.
     t_approval = ApprovalOperator(
         task_id="human_approval",
         subject="Pipeline validated - AI summary generated. Review and approve to finalize.",
